@@ -243,15 +243,11 @@ public sealed class PagefindIndex
 		for (var i = 0; i < _pages.Count; i++)
 			pageHashes[i] = _pages[i].FragmentHash;
 
-		var fragmentsTask = Parallel.ForEachAsync(
-			Enumerable.Range(0, _pages.Count),
-			new ParallelOptions { CancellationToken = ct },
-			async (i, token) =>
-			{
-				var path = Path.Combine(pagefindDir, "fragment", $"{pageHashes[i]}.pf_fragment");
-				await PagefindWriter.WriteFramedAsync(_fs, path, _pages[i].FragmentBytes, token);
-			}
-		);
+		var fragmentsTask = Parallel.ForEachAsync(Enumerable.Range(0, _pages.Count), new ParallelOptions { CancellationToken = ct }, async (i, token) =>
+		{
+			var path = Path.Combine(pagefindDir, "fragment", $"{pageHashes[i]}.pf_fragment");
+			await PagefindWriter.WriteFramedAsync(_fs, path, _pages[i].FragmentBytes, token);
+		});
 		var chunksTask = PagefindWriter.WriteIndexChunksAsync(_fs, pagefindDir, invertedIndex, fieldNameToId, ct);
 		await Task.WhenAll(fragmentsTask, chunksTask);
 		var indexChunks = await chunksTask;
