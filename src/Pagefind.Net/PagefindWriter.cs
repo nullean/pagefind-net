@@ -45,7 +45,8 @@ internal static class PagefindWriter
 		if (invertedIndex.Count == 0)
 			return [];
 
-		var chunks = new List<IndexChunkInfo>();
+		// Split first (cheap, ordered), then encode and write the chunks together: each chunk is independent.
+		var batches = new List<List<KeyValuePair<string, List<PagePosting>>>>();
 		var wordBuffer = new List<KeyValuePair<string, List<PagePosting>>>();
 		var bufferSize = 0;
 
@@ -54,22 +55,24 @@ internal static class PagefindWriter
 			wordBuffer.Add(entry);
 			bufferSize += EstimateWordSize(entry);
 
-			if (bufferSize >= ChunkTargetBytes)
-			{
-				var chunk = await FlushChunkAsync(fs, pagefindDir, wordBuffer, fieldNameToId, ct);
-				chunks.Add(chunk);
-				wordBuffer.Clear();
-				bufferSize = 0;
-			}
+			if (bufferSize < ChunkTargetBytes)
+				continue;
+			batches.Add(wordBuffer);
+			wordBuffer = [];
+			bufferSize = 0;
 		}
 
 		if (wordBuffer.Count > 0)
-		{
-			var chunk = await FlushChunkAsync(fs, pagefindDir, wordBuffer, fieldNameToId, ct);
-			chunks.Add(chunk);
-		}
+			batches.Add(wordBuffer);
 
-		return [.. chunks];
+		var chunks = new IndexChunkInfo[batches.Count];
+		await Parallel.ForEachAsync(
+			Enumerable.Range(0, batches.Count),
+			new ParallelOptions { CancellationToken = ct },
+			async (i, token) => chunks[i] = await FlushChunkAsync(fs, pagefindDir, batches[i], fieldNameToId, token)
+		);
+
+		return chunks;
 	}
 
 	private static async Task<IndexChunkInfo> FlushChunkAsync(

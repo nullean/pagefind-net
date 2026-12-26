@@ -238,18 +238,19 @@ public sealed class PagefindIndex
 		for (var i = 0; i < metaFields.Length; i++)
 			fieldNameToId[metaFields[i]] = i;
 
-		// 2. Write pre-built fragment files.
+		// 2. Write pre-built fragment files and 3. the index chunk files. Every file is independent of the others.
 		var pageHashes = new string[_pages.Count];
 		for (var i = 0; i < _pages.Count; i++)
-		{
-			ct.ThrowIfCancellationRequested();
 			pageHashes[i] = _pages[i].FragmentHash;
-			var path = Path.Combine(pagefindDir, "fragment", $"{pageHashes[i]}.pf_fragment");
-			await PagefindWriter.WriteFramedAsync(_fs, path, _pages[i].FragmentBytes, ct);
-		}
 
-		// 3. Write index chunk files.
-		var indexChunks = await PagefindWriter.WriteIndexChunksAsync(_fs, pagefindDir, invertedIndex, fieldNameToId, ct);
+		var fragmentsTask = Parallel.ForEachAsync(Enumerable.Range(0, _pages.Count), new ParallelOptions { CancellationToken = ct }, async (i, token) =>
+		{
+			var path = Path.Combine(pagefindDir, "fragment", $"{pageHashes[i]}.pf_fragment");
+			await PagefindWriter.WriteFramedAsync(_fs, path, _pages[i].FragmentBytes, token);
+		});
+		var chunksTask = PagefindWriter.WriteIndexChunksAsync(_fs, pagefindDir, invertedIndex, fieldNameToId, ct);
+		await Task.WhenAll(fragmentsTask, chunksTask);
+		var indexChunks = await chunksTask;
 
 		// 4. Write the meta file.
 		var wordCounts = new int[_pages.Count];
