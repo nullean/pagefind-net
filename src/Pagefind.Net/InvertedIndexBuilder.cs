@@ -9,8 +9,8 @@ internal sealed class InvertedIndexBuilder
 	private readonly Stemmer _stemmer;
 
 	// word → sorted list of (pageIndex, runs)
-	// SortedDictionary so Build() returns it directly without re-sorting.
-	private readonly SortedDictionary<string, List<PagePosting>> _index = new(StringComparer.Ordinal);
+	// A hash map while merging (most lookups hit an existing word); Build() sorts the words once.
+	private readonly Dictionary<string, List<PagePosting>> _index = new(StringComparer.Ordinal);
 
 	internal InvertedIndexBuilder(Tokenizer tokenizer, Stemmer stemmer)
 	{
@@ -129,7 +129,7 @@ internal sealed class InvertedIndexBuilder
 			{
 				if (!_index.TryGetValue(w, out var postings))
 					_index[w] = postings = [];
-				var existing = postings.FirstOrDefault(pp => pp.PageIndex == pageIndex);
+				var existing = LastPostingFor(postings, pageIndex);
 				if (existing is null)
 				{
 					existing = new PagePosting(pageIndex, []);
@@ -140,11 +140,15 @@ internal sealed class InvertedIndexBuilder
 		}
 	}
 
+	// Pages merge in increasing page order, so a page's posting for a word, when it exists, is the last one.
+	private static PagePosting? LastPostingFor(List<PagePosting> postings, int pageIndex) =>
+		postings.Count > 0 && postings[^1].PageIndex == pageIndex ? postings[^1] : null;
+
 	private void AddRun(int pageIndex, string word, byte weight, List<int> positions)
 	{
 		if (!_index.TryGetValue(word, out var postings))
 			_index[word] = postings = [];
-		var existing = postings.FirstOrDefault(p => p.PageIndex == pageIndex);
+		var existing = LastPostingFor(postings, pageIndex);
 		if (existing is not null)
 			existing.Runs.Add(new WeightRun(weight, [.. positions]));
 		else
@@ -159,13 +163,13 @@ internal sealed class InvertedIndexBuilder
 
 	/// <summary>
 	/// Returns all accumulated postings, sorted alphabetically by word.
-	/// The returned dictionary is the builder's own instance — do not mutate after calling.
+	/// The postings lists are the builder's own instances — do not mutate after calling.
 	/// </summary>
 	internal SortedDictionary<string, List<PagePosting>> Build()
 	{
 		foreach (var (_, postings) in _index)
 			postings.Sort((a, b) => a.PageIndex.CompareTo(b.PageIndex));
-		return _index;
+		return new SortedDictionary<string, List<PagePosting>>(_index, StringComparer.Ordinal);
 	}
 
 	/// <summary>
